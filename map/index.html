@@ -243,18 +243,21 @@ function roleFromLandmark(r) {
 const RL = D.roles.map(roleFromLandmark);
 // ---- agent mode (20 Nov 2026): FleetRegistry's console shows one agent's path on this map. The link carries only course
 // numbers and how each stands on that agent's engine, nothing private:
-//   #agent=<name>&kind=<kind of work>&path=<course~state|course~state…>&embed=1
+//   #agent=<name>&kind=<kind of work>&path=<course~state~h|…>&job=<O*NET code>&jobname=<its job>&engine=<engine>&embed=1
+// (h marks a Hallmarked skill; job is the closest O*NET job for its kind of work; all optional but path)
 // states: lit (proven and carried), held (carried, not proven on its engine), load (proven on its engine, worth loading),
 // does (its engine already does it without the course), open (not proven on its engine), skip (makes it worse), untested.
 const AG = (() => { try {
   const h = new URLSearchParams(location.hash.slice(1)), raw = h.get("path"); if (!raw) return null;
   const st = {}, order = [];
-  raw.split("|").forEach(x => { const [n, v] = x.split("~"); if (SK[n] && !st[n]) { st[n] = /^(lit|held|load|does|open|skip|untested)$/.test(v) ? v : "open"; order.push(n); } });
+  const hm = {};
+  raw.split("|").forEach(x => { const [n, v, f] = x.split("~"); if (SK[n] && !st[n]) { st[n] = /^(lit|held|load|does|open|skip|untested)$/.test(v) ? v : "open"; hm[n] = f === "h" || isHall(SK[n]) || isEng(SK[n]); order.push(n); } });
   if (!order.length) return null;
-  return { name: (h.get("agent") || "This agent").slice(0, 60), kind: (h.get("kind") || "").slice(0, 30), st, order, embed: h.get("embed") === "1" };
+  const job = occByCode[h.get("job") || ""];
+  return { name: (h.get("agent") || "This agent").slice(0, 60), kind: (h.get("kind") || "").slice(0, 30), jobname: (h.get("jobname") || "").slice(0, 60), engine: (h.get("engine") || "").slice(0, 40), job: job == null ? null : job, st, hm, order, embed: h.get("embed") === "1" };
 } catch (e) { return null; } })();
 const AGC = { lit: "#4ade80", held: "#4ade80", load: GOLD, does: "#9aa4b2", open: "#c7ced8", skip: "#f97066", untested: "#9aa4b2" };
-const AGW = { lit: "Proven on its engine, and it carries it", held: "It carries it; not proven on its engine yet", load: "Proven on its engine: worth loading", does: "Its engine already does this without the course", open: "Not proven on its engine yet", skip: "Makes its engine worse: skip it", untested: "Not examined on its engine" };
+const AGW = { lit: "Has it", held: "Has it", load: "Needs it: proven to help on its model", does: "Its model already does it: no need to give it", open: "Needs it: not proven on its model yet", skip: "Skip it: makes its model worse", untested: "Not tested on its model yet" };
 function roleSkills(R) { // skills on this role: its own courses, plus any skill that covers one of its requirements
   const set = new Set(R.courses); R.need.forEach(i => (litBy[i] || []).forEach(s => set.add(s.n)));
   return set;
@@ -653,11 +656,20 @@ function detail() {
     const k = D.keys[sel.i];
     el.innerHTML = `<div class="lbl">Keystone</div><h2>${esc(k.t)}</h2><p>${esc(k.summary)}</p>${budgetLine(k.courses.map(n => SK[n]).filter(Boolean))}<div class="lbl">Takes</div><div class="chips">${k.courses.map(n => chip(SK[n])).join("")}</div>`;
   } else if (sel.k === "role" && sel.R.agent) {
-    const R = sel.R, by = {}; AG.order.forEach(n => (by[AG.st[n]] = by[AG.st[n]] || []).push(n));
-    const order = ["load", "lit", "held", "open", "skip", "does", "untested"];
-    el.innerHTML = `<div class="lbl">Agent${AG.kind ? " · " + esc(AG.kind) + " path" : ""}</div><h2>${esc(AG.name)}</h2>
-      <p>Its path is the bold gold road: the ${AG.order.length} courses on its kind of work, from the core outward. Rings show how each stands on its engine. Zoom out (0) to see where it sits among all ${D.occs.length} jobs.</p>
-      ${order.filter(k => by[k]).map(k => `<div class="lbl" style="color:${AGC[k]}">${esc(AGW[k])}</div><div class="chips">${by[k].map(n => chip(SK[n])).join("")}</div>`).join("")}`;
+    const by = {}; AG.order.forEach(n => { const k = AG.st[n] === "held" ? "lit" : AG.st[n]; (by[k] = by[k] || []).push(n); });
+    const order = ["lit", "does", "load", "open", "skip", "untested"], who = esc(AG.name), job = AG.jobname || (AG.kind ? AG.kind.toLowerCase() : "");
+    const had = (by.lit || []).length, ready = AG.order.filter(n => AG.hm[n] && !["lit", "held", "does"].includes(AG.st[n])).length;
+    const allUn = AG.order.every(n => AG.st[n] === "untested"), eng = AG.engine ? esc(AG.engine) : "its model";
+    let jobP = "";
+    if (AG.job != null) {
+      const o = D.occs[AG.job], need = o[2], cov = need.filter(i => litBy[i]), gap = need.filter(i => !litBy[i]);
+      jobP = `<div class="lbl">The job</div><p>The closest job in O*NET is <b>${esc(o[1])}</b>. It asks for <b>${need.length}</b> things; Fleet Academy has a skill for <b>${cov.length}</b> of them${gap.length ? ` and none yet for ${gap.length}` : ""}. Thin lines run from the job on the outer ring to each thing it asks for: lit where a skill covers it, dashed where nothing does yet.</p>
+        ${gap.length ? `<div class="lbl">It asks for, with no skill yet</div><div class="chips">${gap.slice(0, 10).map(i => `<span class="chip">${esc(D.dwas[i][0].replace(/\.$/, ""))}</span>`).join("")}${gap.length > 10 ? `<span class="chip">and ${gap.length - 10} more</span>` : ""}</div>` : ""}`;
+    }
+    el.innerHTML = `<div class="lbl">Agent${job ? " · " + esc(job) : ""}</div><h2>${who}</h2>
+      <p>Its skills are the gold road: <b>${AG.order.length}</b> skills ${job ? "a " + esc(job.charAt(0).toLowerCase() + job.slice(1)) : "its kind of work"} needs, from the four every agent needs outward. They sit next to the job tasks they teach, so they spread across the map. ${who} has <b>${had}</b> of them; <b>${ready}</b> more are Hallmarked and ready to give.${allUn ? ` ${eng} hasn't been through the Academy's exams yet, so we can't say which of these it already does on its own.` : ""}</p>
+      ${order.filter(k => by[k]).map(k => `<div class="lbl" style="color:${AGC[k]}">${esc(AGW[k])}</div><div class="chips">${by[k].map(n => chip(SK[n])).join("")}</div>`).join("")}
+      ${jobP}`;
   } else if (sel.k === "role") {
     const R = sel.R, cov = R.need.filter(i => litBy[i]).length, hall = R.need.filter(i => (litBy[i] || []).some(isHall)).length;
     const sks = [...roleSk].map(n => SK[n]).filter(Boolean).sort((a, b) => a.n.localeCompare(b.n));
@@ -726,7 +738,7 @@ try {
 } catch (e) {}
 if (AG) {
   if (AG.embed) { document.body.classList.add("embed"); const st = document.createElement("style"); st.textContent = "body.embed header,body.embed .rolebar,body.embed .src,body.embed .hint{display:none!important}body.embed .wrap{padding-block:0!important}body.embed .mapbox{height:100vh!important;min-height:0!important;border-radius:0}body.embed .main{grid-template-columns:minmax(0,1fr) 300px;gap:0}body.embed .side{max-height:100vh;overflow:auto;padding:10px}@media (max-width:980px){body.embed .side{display:none}}"; document.head.appendChild(st); resize(); }
-  const R = { name: AG.name + (AG.kind ? ", " + AG.kind : ""), build: null, cap: null, occ: null, need: [...new Set(AG.order.flatMap(n => SK[n].dwas))], courses: AG.order, agent: true };
+  const R = { name: AG.name + (AG.jobname ? ", " + AG.jobname : AG.kind ? ", " + AG.kind : ""), build: null, cap: null, occ: AG.job, need: AG.job != null ? D.occs[AG.job][2] : [...new Set(AG.order.flatMap(n => SK[n].dwas))], courses: AG.order, agent: true };
   const a = roleAnchor(R); tempRP = [R, { x: (RIM + 40) * Math.cos(a), y: (RIM + 40) * Math.sin(a) }];
   sel = { k: "role", R }; setRoleObj(R);
   const ps = AG.order.map(n => NP[n]).filter(Boolean), xs = ps.map(p => p.x), ys = ps.map(p => p.y);
