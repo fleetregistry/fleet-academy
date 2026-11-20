@@ -241,6 +241,20 @@ function roleFromLandmark(r) {
   return { name: r.t, build: r.build, cap: r.cap, occ: oi, need, courses: r.courses };
 }
 const RL = D.roles.map(roleFromLandmark);
+// ---- agent mode (20 Nov 2026): FleetRegistry's console shows one agent's path on this map. The link carries only course
+// numbers and how each stands on that agent's engine, nothing private:
+//   #agent=<name>&kind=<kind of work>&path=<course~state|course~state…>&embed=1
+// states: lit (proven and carried), held (carried, not proven on its engine), load (proven on its engine, worth loading),
+// does (its engine already does it without the course), open (not proven on its engine), skip (makes it worse), untested.
+const AG = (() => { try {
+  const h = new URLSearchParams(location.hash.slice(1)), raw = h.get("path"); if (!raw) return null;
+  const st = {}, order = [];
+  raw.split("|").forEach(x => { const [n, v] = x.split("~"); if (SK[n] && !st[n]) { st[n] = /^(lit|held|load|does|open|skip|untested)$/.test(v) ? v : "open"; order.push(n); } });
+  if (!order.length) return null;
+  return { name: (h.get("agent") || "This agent").slice(0, 60), kind: (h.get("kind") || "").slice(0, 30), st, order, embed: h.get("embed") === "1" };
+} catch (e) { return null; } })();
+const AGC = { lit: "#4ade80", held: "#4ade80", load: GOLD, does: "#9aa4b2", open: "#c7ced8", skip: "#f97066", untested: "#9aa4b2" };
+const AGW = { lit: "Proven on its engine, and it carries it", held: "It carries it; not proven on its engine yet", load: "Proven on its engine: worth loading", does: "Its engine already does this without the course", open: "Not proven on its engine yet", skip: "Makes its engine worse: skip it", untested: "Not examined on its engine" };
 function roleSkills(R) { // skills on this role: its own courses, plus any skill that covers one of its requirements
   const set = new Set(R.courses); R.need.forEach(i => (litBy[i] || []).forEach(s => set.add(s.n)));
   return set;
@@ -330,10 +344,11 @@ function draw() {
   });
   // travel paths: prerequisites, the roads between notables
   D.skills.forEach(sk => sk.pre.forEach(p => {
-    if (!NP[p] || (CORE.includes(p) && sk.pre.some(q => !CORE.includes(q)))) return;
+    const agentRoad = !!(AG && role && role.agent && roleSk.has(sk.n) && roleSk.has(p));
+    if (!NP[p] || (!agentRoad && CORE.includes(p) && sk.pre.some(q => !CORE.includes(q)))) return;
     const on = dim && roleSk.has(sk.n) && roleSk.has(p);
-    ctx.strokeStyle = on ? "rgba(233,228,207,.75)" : dim ? "rgba(233,228,207,.08)" : "rgba(233,228,207,.22)";
-    ctx.lineWidth = clampR((on ? 4.5 : 3) * s, on ? 1.6 : 1, on ? 4 : 2.6); road(NP[p], NP[sk.n]);
+    ctx.strokeStyle = agentRoad ? "rgba(227,196,106,.95)" : on ? "rgba(233,228,207,.75)" : dim ? "rgba(233,228,207,.08)" : "rgba(233,228,207,.22)";
+    ctx.lineWidth = agentRoad ? clampR(7 * s, 3, 7) : clampR((on ? 4.5 : 3) * s, on ? 1.6 : 1, on ? 4 : 2.6); road(NP[p], NP[sk.n]);
   }));
   // keystone tethers
   D.keys.forEach((k, ki) => {
@@ -386,6 +401,7 @@ function draw() {
     if (sk.lvl >= 4 && !sk.guard) { ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X, Y, r + 4, 0, 6.2832); ctx.stroke(); }
     if (sk.cap) { ctx.strokeStyle = ROLE; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(X, Y, r + 4, 0, 6.2832); ctx.stroke(); ctx.beginPath(); ctx.arc(X, Y, r + 7.5, 0, 6.2832); ctx.stroke(); }
     if (core) { ctx.strokeStyle = ROLE; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X, Y, r + 3, 0, 6.2832); ctx.stroke(); }
+    if (AG && role && role.agent && AG.st[sk.n]) { const v = AG.st[sk.n]; ctx.strokeStyle = AGC[v]; ctx.lineWidth = v === "load" ? 4.5 : 3; if (v === "open" || v === "untested") ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.arc(X, Y, r + 8, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]); }
     if (sel && sel.k === "skill" && sel.n === sk.n) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(X, Y, r + 10, 0, 6.2832); ctx.stroke(); }
     ctx.globalAlpha = 1;
     if (on) labels.push({ X, Y: Y + r + 7, a: sk.n, b: s >= 0.3 ? sk.t : "", pri: (isHall(sk) ? 3 : 0) + (core ? 2 : 0) + (roleSk.has(sk.n) ? 4 : 0) });
@@ -636,6 +652,12 @@ function detail() {
   } else if (sel.k === "key") {
     const k = D.keys[sel.i];
     el.innerHTML = `<div class="lbl">Keystone</div><h2>${esc(k.t)}</h2><p>${esc(k.summary)}</p>${budgetLine(k.courses.map(n => SK[n]).filter(Boolean))}<div class="lbl">Takes</div><div class="chips">${k.courses.map(n => chip(SK[n])).join("")}</div>`;
+  } else if (sel.k === "role" && sel.R.agent) {
+    const R = sel.R, by = {}; AG.order.forEach(n => (by[AG.st[n]] = by[AG.st[n]] || []).push(n));
+    const order = ["load", "lit", "held", "open", "skip", "does", "untested"];
+    el.innerHTML = `<div class="lbl">Agent${AG.kind ? " · " + esc(AG.kind) + " path" : ""}</div><h2>${esc(AG.name)}</h2>
+      <p>Its path is the bold gold road: the ${AG.order.length} courses on its kind of work, from the core outward. Rings show how each stands on its engine. Zoom out (0) to see where it sits among all ${D.occs.length} jobs.</p>
+      ${order.filter(k => by[k]).map(k => `<div class="lbl" style="color:${AGC[k]}">${esc(AGW[k])}</div><div class="chips">${by[k].map(n => chip(SK[n])).join("")}</div>`).join("")}`;
   } else if (sel.k === "role") {
     const R = sel.R, cov = R.need.filter(i => litBy[i]).length, hall = R.need.filter(i => (litBy[i] || []).some(isHall)).length;
     const sks = [...roleSk].map(n => SK[n]).filter(Boolean).sort((a, b) => a.n.localeCompare(b.n));
@@ -678,8 +700,8 @@ function setOcc(i) {
 }
 function setRoleObj(R) {
   if (!(tempRP && tempRP[0] === R)) tempRP = null;
-  role = R; roleSet = new Set(R.need); roleSk = roleSkills(R); q.value = R.name; roleStat(); detail(); draw();
-  try { localStorage.setItem("map-role2", R.occ != null ? D.occs[R.occ][0] : "role:" + R.name); } catch (e) {}
+  role = R; roleSet = new Set(R.need); roleSk = R.agent ? new Set(R.courses) : roleSkills(R); q.value = R.name; roleStat(); detail(); draw();
+  if (!R.agent) try { localStorage.setItem("map-role2", R.occ != null ? D.occs[R.occ][0] : "role:" + R.name); } catch (e) {}
 }
 function roleStat() {
   const el = document.getElementById("rolestat");
@@ -702,7 +724,15 @@ try {
   if (saved && saved.startsWith("role:")) startR = RL.find(R => R.name === saved.slice(5)) || startR;
   else if (saved && occByCode[saved] != null) { setOcc(occByCode[saved]); startR = null; }
 } catch (e) {}
-if (startR) { sel = { k: "role", R: startR }; setRoleObj(startR); }
+if (AG) {
+  if (AG.embed) { document.body.classList.add("embed"); const st = document.createElement("style"); st.textContent = "body.embed header,body.embed .rolebar,body.embed .src,body.embed .hint{display:none!important}body.embed .wrap{padding-block:0!important}body.embed .mapbox{height:100vh!important;min-height:0!important;border-radius:0}body.embed .main{grid-template-columns:minmax(0,1fr) 300px;gap:0}body.embed .side{max-height:100vh;overflow:auto;padding:10px}@media (max-width:980px){body.embed .side{display:none}}"; document.head.appendChild(st); resize(); }
+  const R = { name: AG.name + (AG.kind ? ", " + AG.kind : ""), build: null, cap: null, occ: null, need: [...new Set(AG.order.flatMap(n => SK[n].dwas))], courses: AG.order, agent: true };
+  const a = roleAnchor(R); tempRP = [R, { x: (RIM + 40) * Math.cos(a), y: (RIM + 40) * Math.sin(a) }];
+  sel = { k: "role", R }; setRoleObj(R);
+  const ps = AG.order.map(n => NP[n]).filter(Boolean), xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
+  setTimeout(() => animTo({ x: cx, y: cy }, clampS(Math.min(W, H) / (span * 1.35 + 160)), 900), 250);
+} else if (startR) { sel = { k: "role", R: startR }; setRoleObj(startR); }
 detail();
 
 </script>
