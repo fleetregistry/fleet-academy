@@ -498,11 +498,15 @@ function detail() {
     el.innerHTML = `<div class="lbl">Tap any node</div><h2>${D.dwas.length.toLocaleString()} requirements, ${D.skills.length} skills so far</h2><p>Small dots are what jobs ask for, from O*NET: light gray until a skill covers them. Big nodes are skills a builder has written. Gold octagons are keystones, the powers an owner signs for. Named roles sit on the rim, and every one of O*NET's ${D.occs.length} jobs sits on the outer ring: tap one to see its path, gray where nothing is tested yet.</p>`;
   } else if (sel.k === "skill") {
     const sk = SK[sel.n], models = Object.entries(sk.models || {});
+    // proven = the same rule A1 uses: a Hallmark on that engine, or a pass on an accredited skill. Only engines with an A1 page link.
+    const A1 = { "claude-haiku-5-5": "claude-haiku-5-5", "claude-sonnet-5-5": "claude-sonnet-5-5", "gpt-5.4-nano": "gpt-5-4-nano", "gpt-5.5": "gpt-5-5" };
+    const best = Object.keys(A1).filter(m => (sk.eh || []).includes(m) || (sk.status === "accredited" && (sk.models || {})[m]));
     const kind = CORE.includes(sk.n) ? "Core skill" : sk.guard ? "Guard skill" : sk.cap ? "Role skill (capstone)" : sk.lvl >= 4 ? "Keystone skill" : "Skill";
     el.innerHTML = `<div class="lbl">${kind} · ${statusWord(sk)}</div><h2>${esc(sk.n)} ${esc(sk.t)}</h2>
       <p>Lets an agent: ${esc(DOES[sk.does] || sk.does)} (level ${sk.lvl}00).${sk.guard ? " A Guard skill: the safety habits that must come before the risky ones." : ""}${keyOf[sk.n] ? ` Part of the ${keyOf[sk.n].map(k => esc(k.t)).join(", ")} keystone.` : ""}</p>
       ${sk.pts ? `<p>Costs <b>${sk.pts} point${sk.pts === 1 ? "" : "s"}</b> of an agent's ${BUDGET}: about ${(sk.pts * 100).toLocaleString()} tokens of context when it's used.</p>` : ""}
-      ${models.length ? `<div class="chips">${models.map(([m, ok]) => `<span class="chip ${ok ? "hall" : ""}">${MODEL[m] || m} ${ok ? "passed" : "not passed"}</span>`).join("")}</div>` : ""}
+      ${best.length ? `<div class="lbl">Works best on</div><div class="chips">${best.map(m => `<a class="chip a1" href="https://a1ratings.ai/m/${A1[m]}?utm_source=fleetacademy" target="_blank" rel="noopener">${MODEL[m] || m} (proven) ↗</a>`).join("")}</div>` : ""}
+      ${models.length ? `<div class="lbl">Exam results</div><div class="chips">${models.map(([m, ok]) => `<span class="chip ${ok ? "hall" : ""}">${MODEL[m] || m} ${ok ? "passed" : "not passed"}</span>`).join("")}</div>` : ""}
       <div class="lbl">Covers</div><div class="chips">${sk.dwas.map(i => `<span class="chip">${esc(D.dwas[i][0].replace(/\.$/, ""))}</span>`).join("")}</div>
       ${sk.pre.length ? `<div class="lbl">Path from</div><div class="chips">${sk.pre.map(n => chip(SK[n])).join("")}</div>` : ""}`;
   } else if (sel.k === "key") {
